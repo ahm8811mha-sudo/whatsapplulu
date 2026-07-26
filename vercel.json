@@ -1,7 +1,6 @@
 {
   "framework": null,
   "buildCommand": null,
-  "outputDirectory": null,
   "rewrites": [
     { "source": "/(.*)", "destination": "/api/index" }
   ]

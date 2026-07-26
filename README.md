@@ -184,8 +184,9 @@ src/
 └── routes/
     ├── webhook.js     استقبال الرسائل من Meta
     └── admin.js       واجهة برمجة لوحة التحكم
-public/
+views/
 └── index.html         لوحة التحكم (عربية) - تدير دفعات الإرسال
+                       (خارج public عمداً حتى لا تُقدَّم بلا كلمة مرور)
 tests/
 └── businessHours.test.js
 vercel.json            إعدادات النشر على Vercel
