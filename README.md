@@ -89,17 +89,17 @@ npm start
 
 ### الخيار 1: Vercel — **منشور ويعمل حاليًا** ✅
 
-> ### 🔗 الرابط المباشر: https://hala-care-system.vercel.app
-> اسم المشروع في Vercel: **hala-care-system**
+> ### 🔗 الرابط المباشر: https://hala-care.vercel.app
+> اسم المشروع في Vercel: **hala-care** (مربوط بفرع `main` — كل تحديث يُنشر تلقائيًا)
 >
-> ⚠️ استخدموا هذا الرابط القصير فقط. النطاق الطويل
-> (`hala-care-system-chat-gpt-...vercel.app`) محمي بتسجيل دخول Vercel ولن تصله Meta.
+> ⚠️ استخدموا هذا الرابط القصير فقط. النطاقات الطويلة
+> (`hala-care-git-main-...vercel.app` وأخواتها) محمية بتسجيل دخول Vercel ولن تصلها Meta.
 
 المشروع مجهز بالكامل لـ Vercel: نقطة الدخول `api/index.js` مع `vercel.json`، والإرسال
 الجماعي يعمل على **دفعات قصيرة** تديرها لوحة التحكم (اتركوا صفحة اللوحة مفتوحة أثناء
 الحملة حتى يكتمل الإرسال — وإن أُغلقت يمكن الاستئناف من تبويب "الحملات").
 
-متغيرات البيئة المطلوبة في Vercel → مشروع `hala-care-system` → Settings → Environment Variables:
+متغيرات البيئة المطلوبة في Vercel → مشروع `hala-care` → Settings → Environment Variables:
 
 | المتغير | القيمة |
 |---------|--------|
@@ -115,12 +115,8 @@ npm start
 
 رابط الويب هوك الذي يوضع في إعدادات Meta:
 ```
-https://hala-care-system.vercel.app/webhook
+https://hala-care.vercel.app/webhook
 ```
-
-**لربط التحديثات التلقائية بـ GitHub:** المشروع الحالي منشور مباشرة (غير مربوط بالمستودع)،
-فأي تعديل جديد لن يُنشر تلقائيًا. للربط: Settings → **Git** → Connect Git Repository →
-اختاروا `ahm8811mha-sudo/whatsapplulu` وفرع `main`. بعدها كل `git push` ينشر تلقائيًا.
 
 ### الخيار 2: Render (مجاني)
 New → **Blueprint** → اختاروا هذا المستودع (يقرأ `render.yaml` تلقائيًا) وعبّئوا المتغيرات.
