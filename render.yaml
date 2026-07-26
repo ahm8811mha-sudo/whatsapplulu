@@ -1,18 +1,16 @@
-# نشر بنقرة واحدة على Render (خطة Starter لأنها تدعم القرص الدائم)
+# نشر بنقرة واحدة على Render (البيانات على Supabase فلا حاجة لقرص دائم)
 services:
   - type: web
     name: hala-care-whatsapp
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm ci
     startCommand: node src/server.js
-    disk:
-      name: hala-data
-      mountPath: /data
-      sizeGB: 1
     envVars:
-      - key: DB_PATH
-        value: /data/whatsapplulu.db
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
       - key: WHATSAPP_TOKEN
         sync: false
       - key: WHATSAPP_PHONE_NUMBER_ID

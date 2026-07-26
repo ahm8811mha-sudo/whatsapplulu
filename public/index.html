@@ -105,6 +105,7 @@
       <div class="hint">
         📌 <b>مهم:</b> الرسالة النصية العادية تصل فقط لمن راسلكم خلال آخر <b>24 ساعة</b> (قاعدة واتساب).
         للإرسال الجماعي الإعلاني لكل القائمة استخدموا <b>قالباً معتمداً</b> تنشئونه مرة واحدة من مدير واتساب في Meta ويُعتمد خلال دقائق.
+        <br>⏳ <b>اتركوا هذه الصفحة مفتوحة أثناء الإرسال</b> — هي التي تدير إرسال الدفعات حتى اكتمال الحملة، وإن أُغلقت يمكن الاستئناف من تبويب "الحملات".
       </div>
       <div class="row2">
         <div>
@@ -243,8 +244,24 @@ $('cmp-mode').addEventListener('change', () => {
   $('cmp-template-fields').style.display = isTemplate ? '' : 'none';
   $('cmp-text-fields').style.display = isTemplate ? 'none' : '';
 });
+// إدارة إرسال الحملة على دفعات: المتصفح يستدعي "process" بشكل متكرر حتى الاكتمال
+// (تصميم يناسب الاستضافة Serverless حيث لا توجد عمليات خلفية طويلة)
+const driving = new Set();
+async function driveCampaign(id, onProgress) {
+  if (driving.has(id)) return;
+  driving.add(id);
+  try {
+    while (true) {
+      const p = await api(`/campaigns/${id}/process`, { method: 'POST' });
+      if (onProgress) onProgress(p);
+      if (p.status === 'done' || p.status === 'stopped' || p.pending === 0) return p;
+    }
+  } finally { driving.delete(id); }
+}
+
 $('btn-send').addEventListener('click', async () => {
   const mode = $('cmp-mode').value;
+  const btn = $('btn-send');
   try {
     const { id, total } = await api('/campaigns', { method: 'POST', body: {
       month: $('cmp-month').value,
@@ -253,8 +270,15 @@ $('btn-send').addEventListener('click', async () => {
       template_name: $('cmp-template').value.trim(),
       template_lang: $('cmp-lang').value.trim() || 'ar',
     }});
-    show($('cmp-msg'), `✅ بدأت الحملة رقم ${id} - سيتم الإرسال إلى ${total} عميل. تابع التقدم من تبويب "الحملات".`, true);
+    btn.disabled = true;
+    show($('cmp-msg'), `🔄 بدأت الحملة رقم ${id} - جاري الإرسال إلى ${total} عميل... اترك الصفحة مفتوحة.`, true);
+    const done = await driveCampaign(id, (p) => {
+      const finished = p.sent + p.delivered + p.read + p.failed;
+      show($('cmp-msg'), `🔄 الحملة رقم ${id}: أُرسلت ${finished} من ${p.total}... اترك الصفحة مفتوحة.`, true);
+    });
+    show($('cmp-msg'), `✅ اكتملت الحملة رقم ${id}: نجحت ${done.sent + done.delivered + done.read} وفشلت ${done.failed} من أصل ${done.total}.`, true);
   } catch (e) { show($('cmp-msg'), e.message, false); }
+  finally { btn.disabled = false; }
 });
 
 // سجل الحملات
@@ -271,13 +295,18 @@ async function loadCampaigns() {
       <small style="color:var(--muted)">${what} | أُنشئت: ${arDate(c.created_at)}</small>
       <div class="progress"><div style="width:${pct}%"></div></div>
       <small>وصلت/أُرسلت: ${done - c.failed} • مقروءة: ${c.read} • فشلت: ${c.failed} • متبقي: ${c.pending} من أصل ${c.total}</small><br>
-      ${c.status === 'running' ? `<button class="btn danger sm" onclick="stopCampaign(${c.id})">إيقاف</button>` : ''}
+      ${['running', 'pending'].includes(c.status) && c.pending > 0 ? `<button class="btn sm" onclick="continueCampaign(${c.id})">▶️ متابعة الإرسال</button> <button class="btn danger sm" onclick="stopCampaign(${c.id})">إيقاف</button>` : ''}
       ${c.status === 'stopped' ? `<button class="btn sm" onclick="resumeCampaign(${c.id})">استئناف</button>` : ''}
     </div>`;
   }).join('');
 }
 window.stopCampaign = async (id) => { await api(`/campaigns/${id}/stop`, { method: 'POST' }); loadCampaigns(); };
-window.resumeCampaign = async (id) => { await api(`/campaigns/${id}/resume`, { method: 'POST' }); loadCampaigns(); };
+window.resumeCampaign = async (id) => {
+  await api(`/campaigns/${id}/resume`, { method: 'POST' });
+  loadCampaigns();
+  driveCampaign(id).then(loadCampaigns);
+};
+window.continueCampaign = (id) => { driveCampaign(id).then(loadCampaigns); loadCampaigns(); };
 setInterval(() => { if ($('campaigns').classList.contains('active')) loadCampaigns(); }, 5000);
 
 // الإعدادات

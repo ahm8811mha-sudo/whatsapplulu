@@ -33,32 +33,37 @@ function verifySignature(req) {
   }
 }
 
-// استقبال الرسائل وإشعارات حالة التسليم
-router.post('/', (req, res) => {
+// استقبال الرسائل وإشعارات حالة التسليم.
+// في بيئة Serverless يجب إتمام المعالجة قبل الرد، وإلا تتجمد الدالة قبل الانتهاء.
+router.post('/', async (req, res) => {
   if (!verifySignature(req)) {
     console.warn('[webhook] توقيع غير صحيح - تم تجاهل الطلب');
     return res.sendStatus(403);
   }
-  // نرد 200 فوراً كما توصي Meta ثم نعالج في الخلفية
-  res.sendStatus(200);
 
-  const entries = req.body?.entry || [];
-  for (const entry of entries) {
-    for (const change of entry.changes || []) {
-      const value = change.value || {};
+  try {
+    const entries = req.body?.entry || [];
+    for (const entry of entries) {
+      for (const change of entry.changes || []) {
+        const value = change.value || {};
 
-      const profileName = value.contacts?.[0]?.profile?.name;
-      for (const message of value.messages || []) {
-        handleIncomingMessage(message, profileName).catch((err) =>
-          console.error('[webhook] خطأ في معالجة الرسالة:', err)
-        );
-      }
+        const profileName = value.contacts?.[0]?.profile?.name;
+        for (const message of value.messages || []) {
+          await handleIncomingMessage(message, profileName).catch((err) =>
+            console.error('[webhook] خطأ في معالجة الرسالة:', err.message)
+          );
+        }
 
-      for (const status of value.statuses || []) {
-        if (status.id && status.status) updateDeliveryStatus(status.id, status.status);
+        for (const status of value.statuses || []) {
+          if (status.id && status.status) await updateDeliveryStatus(status.id, status.status);
+        }
       }
     }
+  } catch (err) {
+    console.error('[webhook] خطأ عام:', err.message);
   }
+  // نرد 200 دائماً حتى لا تعيد Meta إرسال نفس الحدث بلا نهاية
+  res.sendStatus(200);
 });
 
 module.exports = router;

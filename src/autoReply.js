@@ -1,51 +1,54 @@
-const { db, getAllSettings } = require('./db');
+const { supabase, must, getAllSettings } = require('./db');
 const { isBusinessHours, monthKeyFor } = require('./businessHours');
 const { sendText } = require('./whatsapp');
 
 const OPT_OUT_WORDS = ['ايقاف', 'إيقاف', 'الغاء', 'إلغاء الاشتراك', 'stop', 'unsubscribe'];
 
-const getContact = db.prepare('SELECT * FROM contacts WHERE wa_id = ?');
-const insertContact = db.prepare(`
-  INSERT INTO contacts (wa_id, name, first_contact_at, month_key, last_message_at)
-  VALUES (?, ?, ?, ?, ?)
-`);
-const touchContact = db.prepare(
-  'UPDATE contacts SET last_message_at = ?, name = COALESCE(?, name) WHERE id = ?'
-);
-const setOptOut = db.prepare('UPDATE contacts SET opted_out = 1 WHERE id = ?');
-const lastAutoReply = db.prepare(`
-  SELECT sent_at FROM auto_replies
-  WHERE contact_id = ? AND reply_type = 'afterhours'
-  ORDER BY sent_at DESC LIMIT 1
-`);
-const logAutoReply = db.prepare(
-  'INSERT INTO auto_replies (contact_id, reply_type, sent_at, wamid) VALUES (?, ?, ?, ?)'
-);
-
 // معالجة رسالة واردة واحدة من الويب هوك:
 // 1) تسجيل الرقم الجديد في قائمة الشهر الحالي  2) الرد التلقائي المناسب
 async function handleIncomingMessage(message, profileName) {
   const waId = message.from;
+  if (!waId) return { isNew: false, replied: null };
+
   const now = new Date();
   const nowIso = now.toISOString();
-  const settings = getAllSettings();
+  const settings = await getAllSettings();
+  const monthKey = monthKeyFor(now, settings.timezone);
 
-  let contact = getContact.get(waId);
-  const isNew = !contact;
+  // upsert مع تجاهل المكرر: إن أُدرج صف فالرقم جديد، وإلا فهو عميل حالي
+  const inserted = must(
+    await supabase
+      .from('wa_contacts')
+      .upsert(
+        {
+          wa_id: waId,
+          name: profileName || null,
+          first_contact_at: nowIso,
+          month_key: monthKey,
+          last_message_at: nowIso,
+        },
+        { onConflict: 'wa_id', ignoreDuplicates: true }
+      )
+      .select()
+  );
 
-  if (isNew) {
-    const monthKey = monthKeyFor(now, settings.timezone);
-    const info = insertContact.run(waId, profileName || null, nowIso, monthKey, nowIso);
-    contact = { id: info.lastInsertRowid, wa_id: waId, opted_out: 0 };
+  let contact;
+  let isNew = false;
+  if (inserted.length > 0) {
+    contact = inserted[0];
+    isNew = true;
     console.log(`[contact] رقم جديد ${waId} أُضيف إلى قائمة شهر ${monthKey}`);
   } else {
-    touchContact.run(nowIso, profileName || null, contact.id);
+    contact = must(await supabase.from('wa_contacts').select('*').eq('wa_id', waId).single());
+    const patch = { last_message_at: nowIso };
+    if (profileName) patch.name = profileName;
+    must(await supabase.from('wa_contacts').update(patch).eq('id', contact.id).select());
   }
 
   // طلب إيقاف الرسائل التسويقية
   const text = (message.text?.body || '').trim().toLowerCase();
   if (text && OPT_OUT_WORDS.some((w) => text === w || text.includes(w))) {
-    setOptOut.run(contact.id);
+    must(await supabase.from('wa_contacts').update({ opted_out: true }).eq('id', contact.id).select());
     console.log(`[contact] ${waId} طلب إيقاف الرسائل (opted out)`);
   }
 
@@ -56,10 +59,18 @@ async function handleIncomingMessage(message, profileName) {
     // عميل جديد: ترحيب داخل الدوام، أو رسالة خارج الدوام
     replyType = inHours ? 'welcome' : 'afterhours';
   } else if (!inHours) {
-    // عميل حالي خارج الدوام: رد مرة واحدة فقط كل فترة (حتى لا نزعجه بالتكرار)
+    // عميل حالي خارج الدوام: رد واحد فقط كل فترة حتى لا نزعجه بالتكرار
     const throttleMs = parseFloat(settings.afterhours_throttle_hours) * 3600 * 1000;
-    const last = lastAutoReply.get(contact.id);
-    if (!last || now - new Date(last.sent_at) >= throttleMs) replyType = 'afterhours';
+    const last = must(
+      await supabase
+        .from('wa_auto_replies')
+        .select('sent_at')
+        .eq('contact_id', contact.id)
+        .eq('reply_type', 'afterhours')
+        .order('sent_at', { ascending: false })
+        .limit(1)
+    );
+    if (last.length === 0 || now - new Date(last[0].sent_at) >= throttleMs) replyType = 'afterhours';
   }
   // عميل حالي داخل الدوام: لا رد تلقائي - فريق خدمة العملاء يتولى المحادثة
 
@@ -68,7 +79,12 @@ async function handleIncomingMessage(message, profileName) {
   const body = replyType === 'welcome' ? settings.welcome_message : settings.afterhours_message;
   try {
     const wamid = await sendText(waId, body);
-    logAutoReply.run(contact.id, replyType, nowIso, wamid);
+    must(
+      await supabase
+        .from('wa_auto_replies')
+        .insert({ contact_id: contact.id, reply_type: replyType, sent_at: nowIso, wamid })
+        .select()
+    );
     console.log(`[auto-reply] ${replyType} → ${waId}`);
   } catch (err) {
     console.error(`[auto-reply] فشل الإرسال إلى ${waId}: ${err.message}`);

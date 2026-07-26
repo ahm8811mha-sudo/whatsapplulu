@@ -82,36 +82,43 @@ npm start
 
 ---
 
-## ☁️ الاستضافة: أين يُنشر النظام؟
+## ☁️ الاستضافة
 
-> ### ⚠️ لا تنشروا هذا النظام على Vercel
-> Vercel منصة Serverless (دوال تعمل لثوانٍ ثم تنطفئ) وهي **غير متوافقة** مع هذا النظام:
-> - قاعدة بيانات العملاء تُمسح مع كل تشغيل (لا يوجد قرص دائم) → **ضياع قوائم العملاء الشهرية**
-> - الحملات الجماعية عملية طويلة (قد تستغرق ساعة) والدوال تُقطع بعد ثوانٍ
-> - النظام يحتاج خادمًا مستمرًا 24/7 لاستقبال رسائل العملاء من Meta
->
-> لهذا فشل النشر على Vercel، وحتى لو نجح البناء لن يعمل النظام بشكل صحيح.
+البيانات كلها محفوظة في **Supabase** (قاعدة بيانات سحابية دائمة ومجانية)، لذلك يمكن نشر
+الخادم على أي منصة — بما فيها Vercel.
 
-### الخيار 1: Railway (الأسهل — موصى به)
-1. ادخلوا [railway.app](https://railway.app) → New Project → **Deploy from GitHub repo** → اختاروا هذا المستودع.
-2. Railway سيكتشف ملف `Dockerfile` ويبني تلقائيًا.
-3. من تبويب **Variables** أضيفوا القيم من `.env.example` (التوكن، معرف الرقم، كلمة المرور...).
-4. أضيفوا **Volume** واربطوه على المسار `/data` (لحفظ قاعدة البيانات بشكل دائم).
-5. من **Settings → Networking → Generate Domain** تحصلون على رابط HTTPS — هذا هو رابط الويب هوك: `https://<الرابط>/webhook`.
-- التكلفة: نحو 5$ شهريًا.
+### الخيار 1: Vercel (منشور حاليًا)
+المشروع مجهز بالكامل لـ Vercel: نقطة الدخول `api/index.js` مع `vercel.json`، والإرسال
+الجماعي يعمل على **دفعات قصيرة** تديرها لوحة التحكم (اتركوا صفحة اللوحة مفتوحة أثناء
+الحملة حتى يكتمل الإرسال — وإن أُغلقت يمكن الاستئناف من تبويب "الحملات").
 
-### الخيار 2: Render
-1. ادخلوا [render.com](https://render.com) → New → **Blueprint** → اختاروا هذا المستودع (يقرأ ملف `render.yaml` تلقائيًا).
-2. عبّئوا متغيرات البيئة المطلوبة عند السؤال عنها.
-- ملاحظة: القرص الدائم يتطلب خطة Starter (نحو 7$ شهريًا) — الخطة المجانية لا تحفظ البيانات وتُطفئ الخادم عند الخمول.
+متغيرات البيئة المطلوبة في Vercel → Project → Settings → Environment Variables:
 
-### الخيار 3: أي خادم VPS (تحكم كامل)
+| المتغير | القيمة |
+|---------|--------|
+| `SUPABASE_URL` | `https://lbqjvrydyajoikpssrao.supabase.co` |
+| `SUPABASE_KEY` | المفتاح **السري** من لوحة Supabase → Project Settings → API Keys (يبدأ بـ `sb_secret_` أو مفتاح `service_role`) |
+| `ADMIN_PASSWORD` | كلمة مرور لوحة التحكم (اختاروا كلمة قوية) |
+| `WHATSAPP_TOKEN` | التوكن الدائم من Meta |
+| `WHATSAPP_PHONE_NUMBER_ID` | معرف الرقم من Meta |
+| `WEBHOOK_VERIFY_TOKEN` | كلمة تحقق الويب هوك (نفسها في إعدادات Meta) |
+| `WHATSAPP_APP_SECRET` | App Secret من Meta (موصى به) |
+
+بعد ضبط المتغيرات أعيدوا النشر (Redeploy)، ورابط الويب هوك لـ Meta هو:
+`https://<نطاق-المشروع>.vercel.app/webhook`
+
+### الخيار 2: Render (مجاني)
+New → **Blueprint** → اختاروا هذا المستودع (يقرأ `render.yaml` تلقائيًا) وعبّئوا المتغيرات.
+ملاحظة: الخطة المجانية تُنيم الخادم عند الخمول فيتأخر أول رد بعد فترة هدوء نحو نصف دقيقة.
+
+### الخيار 3: Railway أو أي خادم Docker (الأفضل للردود اللحظية على مدار الساعة)
 ```bash
 docker build -t hala-care .
 docker run -d --name hala-care -p 3000:3000 \
-  -v hala-data:/data --env-file .env --restart unless-stopped hala-care
+  --env-file .env --restart unless-stopped hala-care
 ```
-ثم ضعوا أمامه Nginx أو Caddy لشهادة HTTPS (مطلوبة للويب هوك).
+على Railway: New Project → Deploy from GitHub repo (يكتشف `Dockerfile` تلقائيًا) → أضيفوا
+المتغيرات → Generate Domain. (~5$ شهريًا)
 
 ---
 
@@ -148,19 +155,23 @@ npm test
 ## 📁 بنية المشروع
 
 ```
+api/
+└── index.js           نقطة دخول Vercel Serverless
 src/
-├── server.js          نقطة التشغيل + حماية لوحة التحكم
+├── app.js             تطبيق Express + حماية لوحة التحكم
+├── server.js          التشغيل المحلي / الخادم الدائم
 ├── config.js          قراءة إعدادات البيئة
-├── db.js              قاعدة البيانات SQLite (العملاء، الحملات، الإعدادات)
+├── db.js              الاتصال بقاعدة بيانات Supabase + الإعدادات
 ├── businessHours.js   منطق أوقات الدوام بتوقيت الرياض
 ├── whatsapp.js        الاتصال بـ WhatsApp Cloud API
 ├── autoReply.js       تسجيل الأرقام الجديدة + الردود التلقائية
-├── campaigns.js       إنشاء وتشغيل الحملات الجماعية
+├── campaigns.js       إنشاء الحملات ومعالجة دفعات الإرسال
 └── routes/
     ├── webhook.js     استقبال الرسائل من Meta
     └── admin.js       واجهة برمجة لوحة التحكم
 public/
-└── index.html         لوحة التحكم (عربية)
+└── index.html         لوحة التحكم (عربية) - تدير دفعات الإرسال
 tests/
 └── businessHours.test.js
+vercel.json            إعدادات النشر على Vercel
 ```

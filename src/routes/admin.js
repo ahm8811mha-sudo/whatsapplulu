@@ -1,53 +1,64 @@
 const express = require('express');
-const { db, getAllSettings, setSetting } = require('../db');
-const { createCampaign, runCampaign, campaignProgress } = require('../campaigns');
+const { supabase, must, getAllSettings, setSetting } = require('../db');
+const {
+  createCampaign,
+  processBatch,
+  campaignProgress,
+  listCampaigns,
+} = require('../campaigns');
 const { sendText } = require('../whatsapp');
 
 const router = express.Router();
 
+// يلف الدوال غير المتزامنة ويعيد أخطاءها كاستجابة JSON
+const wrap = (fn) => (req, res) =>
+  Promise.resolve(fn(req, res)).catch((err) => {
+    console.error('[admin]', err.message);
+    if (!res.headersSent) res.status(500).json({ error: err.message });
+  });
+
+async function countWhere(table, filters = {}) {
+  let q = supabase.from(table).select('id', { count: 'exact', head: true });
+  for (const [k, v] of Object.entries(filters)) q = q.eq(k, v);
+  const { count, error } = await q;
+  if (error) throw new Error(`Supabase: ${error.message}`);
+  return count || 0;
+}
+
 // ===== نظرة عامة =====
-router.get('/stats', (req, res) => {
-  const total = db.prepare('SELECT COUNT(*) AS n FROM contacts').get().n;
-  const optedOut = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE opted_out = 1').get().n;
-  const months = db
-    .prepare(
-      'SELECT month_key, COUNT(*) AS n FROM contacts GROUP BY month_key ORDER BY month_key DESC'
-    )
-    .all();
-  const autoReplies = db.prepare('SELECT COUNT(*) AS n FROM auto_replies').get().n;
-  res.json({ total, optedOut, months, autoReplies });
-});
+router.get('/stats', wrap(async (req, res) => {
+  const [total, optedOut, autoReplies, months] = await Promise.all([
+    countWhere('wa_contacts'),
+    countWhere('wa_contacts', { opted_out: true }),
+    countWhere('wa_auto_replies'),
+    supabase.from('wa_monthly_counts_v').select('*').order('month_key', { ascending: false }),
+  ]);
+  res.json({ total, optedOut, autoReplies, months: must(months).map((m) => ({ month_key: m.month_key, n: m.n })) });
+}));
 
 // ===== القوائم الشهرية =====
-router.get('/months', (req, res) => {
-  const months = db
-    .prepare(
-      'SELECT month_key, COUNT(*) AS count FROM contacts GROUP BY month_key ORDER BY month_key DESC'
-    )
-    .all();
-  res.json(months);
-});
+router.get('/months', wrap(async (req, res) => {
+  const months = must(
+    await supabase.from('wa_monthly_counts_v').select('*').order('month_key', { ascending: false })
+  );
+  res.json(months.map((m) => ({ month_key: m.month_key, count: m.n })));
+}));
 
-router.get('/contacts', (req, res) => {
+router.get('/contacts', wrap(async (req, res) => {
   const { month } = req.query;
-  let rows;
-  if (month) {
-    rows = db
-      .prepare('SELECT * FROM contacts WHERE month_key = ? ORDER BY first_contact_at')
-      .all(month);
-  } else {
-    rows = db.prepare('SELECT * FROM contacts ORDER BY first_contact_at DESC LIMIT 500').all();
-  }
-  res.json(rows);
-});
+  let q = supabase.from('wa_contacts').select('*');
+  if (month) q = q.eq('month_key', month).order('first_contact_at');
+  else q = q.order('first_contact_at', { ascending: false }).limit(500);
+  res.json(must(await q));
+}));
 
 // تصدير قائمة شهر كملف CSV
-router.get('/contacts.csv', (req, res) => {
+router.get('/contacts.csv', wrap(async (req, res) => {
   const { month } = req.query;
   if (!month) return res.status(400).json({ error: 'حدد الشهر بالصيغة YYYY-MM' });
-  const rows = db
-    .prepare('SELECT * FROM contacts WHERE month_key = ? ORDER BY first_contact_at')
-    .all(month);
+  const rows = must(
+    await supabase.from('wa_contacts').select('*').eq('month_key', month).order('first_contact_at')
+  );
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const lines = ['رقم الواتساب,الاسم,تاريخ أول تواصل,موقف الرسائل'];
   for (const r of rows) {
@@ -59,10 +70,10 @@ router.get('/contacts.csv', (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="customers-${month}.csv"`);
   // BOM حتى تفتح الأحرف العربية بشكل صحيح في Excel
   res.send('﻿' + lines.join('\r\n'));
-});
+}));
 
 // ===== الحملات الجماعية =====
-router.post('/campaigns', (req, res) => {
+router.post('/campaigns', wrap(async (req, res) => {
   const { month, mode, body, template_name, template_lang } = req.body || {};
   if (!month) return res.status(400).json({ error: 'حدد قائمة الشهر' });
   if (mode === 'text' && !body) return res.status(400).json({ error: 'اكتب نص الرسالة' });
@@ -70,52 +81,60 @@ router.post('/campaigns', (req, res) => {
     return res.status(400).json({ error: 'حدد اسم القالب المعتمد' });
 
   try {
-    const { id, total } = createCampaign({
+    const { id, total } = await createCampaign({
       monthKey: month,
       mode: mode === 'template' ? 'template' : 'text',
       body,
       templateName: template_name,
       templateLang: template_lang || 'ar',
     });
-    // الإرسال يعمل في الخلفية ولوحة التحكم تتابع التقدم
-    runCampaign(id).catch((err) => console.error(`[campaign ${id}]`, err));
     res.json({ id, total });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
-});
+}));
 
-router.get('/campaigns', (req, res) => {
-  const rows = db.prepare('SELECT id FROM campaigns ORDER BY id DESC LIMIT 50').all();
-  res.json(rows.map((r) => campaignProgress(r.id)));
-});
-
-router.get('/campaigns/:id', (req, res) => {
-  const progress = campaignProgress(Number(req.params.id));
+// معالجة دفعة من الحملة - لوحة التحكم تستدعيها بشكل متكرر حتى الاكتمال
+router.post('/campaigns/:id/process', wrap(async (req, res) => {
+  const progress = await processBatch(Number(req.params.id));
   if (!progress) return res.status(404).json({ error: 'الحملة غير موجودة' });
   res.json(progress);
-});
+}));
+
+router.get('/campaigns', wrap(async (req, res) => {
+  res.json(await listCampaigns());
+}));
+
+router.get('/campaigns/:id', wrap(async (req, res) => {
+  const progress = await campaignProgress(Number(req.params.id));
+  if (!progress) return res.status(404).json({ error: 'الحملة غير موجودة' });
+  res.json(progress);
+}));
 
 // إيقاف حملة قيد التشغيل
-router.post('/campaigns/:id/stop', (req, res) => {
-  db.prepare("UPDATE campaigns SET status = 'stopped' WHERE id = ? AND status = 'running'").run(
-    Number(req.params.id)
-  );
+router.post('/campaigns/:id/stop', wrap(async (req, res) => {
+  await supabase
+    .from('wa_campaigns')
+    .update({ status: 'stopped' })
+    .eq('id', Number(req.params.id))
+    .in('status', ['pending', 'running']);
   res.json({ ok: true });
-});
+}));
 
 // استئناف حملة متوقفة (يرسل للمتبقين فقط)
-router.post('/campaigns/:id/resume', (req, res) => {
-  const id = Number(req.params.id);
-  db.prepare("UPDATE campaigns SET status = 'pending' WHERE id = ? AND status = 'stopped'").run(id);
-  runCampaign(id).catch((err) => console.error(`[campaign ${id}]`, err));
+router.post('/campaigns/:id/resume', wrap(async (req, res) => {
+  await supabase
+    .from('wa_campaigns')
+    .update({ status: 'running' })
+    .eq('id', Number(req.params.id))
+    .eq('status', 'stopped');
   res.json({ ok: true });
-});
+}));
 
 // ===== الإعدادات =====
-router.get('/settings', (req, res) => res.json(getAllSettings()));
+router.get('/settings', wrap(async (req, res) => res.json(await getAllSettings())));
 
-router.put('/settings', (req, res) => {
+router.put('/settings', wrap(async (req, res) => {
   const allowed = [
     'welcome_message',
     'afterhours_message',
@@ -126,13 +145,13 @@ router.put('/settings', (req, res) => {
     'afterhours_throttle_hours',
   ];
   for (const key of allowed) {
-    if (req.body[key] !== undefined) setSetting(key, req.body[key]);
+    if (req.body[key] !== undefined) await setSetting(key, req.body[key]);
   }
-  res.json(getAllSettings());
-});
+  res.json(await getAllSettings());
+}));
 
 // رسالة تجريبية للتأكد من صحة الربط مع Meta
-router.post('/test-message', async (req, res) => {
+router.post('/test-message', wrap(async (req, res) => {
   const { to, body } = req.body || {};
   if (!to) return res.status(400).json({ error: 'حدد الرقم بالصيغة الدولية مثل 9665xxxxxxxx' });
   try {
@@ -141,6 +160,6 @@ router.post('/test-message', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+}));
 
 module.exports = router;

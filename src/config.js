@@ -16,9 +16,15 @@ const config = {
     password: process.env.ADMIN_PASSWORD || '',
   },
 
-  dbPath: process.env.DB_PATH || './data/whatsapplulu.db',
+  supabase: {
+    url: process.env.SUPABASE_URL || '',
+    // مفتاح الخدمة السري (sb_secret_... أو service_role) - يبقى في الخادم فقط
+    key: process.env.SUPABASE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+  },
 
   sendRatePerMin: Math.max(1, parseInt(process.env.SEND_RATE_PER_MIN || '30', 10)),
+  // عدد الرسائل التي تُرسل في كل دفعة معالجة (مناسب لمهلة دوال Vercel)
+  campaignBatchSize: Math.max(1, parseInt(process.env.CAMPAIGN_BATCH_SIZE || '10', 10)),
 };
 
 module.exports = config;
