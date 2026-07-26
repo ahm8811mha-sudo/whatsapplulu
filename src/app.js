@@ -1,6 +1,10 @@
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const config = require('./config');
+
+// قراءة ثابتة المسار حتى يضمّن مجمّع Vercel ملف اللوحة داخل حزمة الدالة
+const dashboardHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 
 const webhookRouter = require('./routes/webhook');
 const adminRouter = require('./routes/admin');
@@ -37,6 +41,7 @@ function adminAuth(req, res, next) {
 }
 
 app.use('/api', adminAuth, adminRouter);
+app.get('/', adminAuth, (req, res) => res.type('html').send(dashboardHtml));
 app.use('/', adminAuth, express.static(path.join(__dirname, '..', 'public')));
 
 module.exports = app;
